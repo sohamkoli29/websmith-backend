@@ -3,6 +3,7 @@
   import { contentController } from '../controllers/contentController.js';
   import { authenticateToken, requireAdmin } from '../middleware/auth.js';
   import { validateRequest } from '../middleware/validate.js';
+import { pushController } from '../controllers/pushController.js';
 
   const router = express.Router();
 
@@ -83,7 +84,8 @@
   // Apply authentication middleware to all admin routes
   router.use(authenticateToken);
   router.use(requireAdmin);
-
+   router.post('/push-token', pushController.register);
+  router.delete('/push-token', pushController.unregister);
   // About (PUT - admin only)
   router.put('/about',
     [

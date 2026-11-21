@@ -1,5 +1,5 @@
 import { supabase } from '../config/supabase.js';
-
+import { notifyNewMessage } from '../utils/push.js';
 export class ContentError extends Error {
   constructor(message, status = 400) {
     super(message);
@@ -1150,7 +1150,9 @@ export const contentController = {
 
       if (error) throw error;
 
-      res.status(201).json({
+         notifyNewMessage(data); 
+      
+         res.status(201).json({
         success: true,
         message: 'Message sent successfully',
         data

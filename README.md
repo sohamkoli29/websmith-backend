@@ -9,6 +9,7 @@ Built with **Node.js + Express**, using **Supabase (PostgreSQL)** as the databas
 ## Table of Contents
 
 - [Tech Stack](#tech-stack)
+- [Features](#features)
 - [Prerequisites](#prerequisites)
 - [Setup Guide](#setup-guide)
 - [Environment Variables](#environment-variables)
@@ -25,14 +26,25 @@ Built with **Node.js + Express**, using **Supabase (PostgreSQL)** as the databas
 
 ## Tech Stack
 
-| Category    | Technology                     |
-| ----------- | ------------------------------ |
-| Runtime     | Node.js                        |
-| Framework   | Express.js                     |
-| Database    | Supabase (PostgreSQL)          |
-| Auth        | Supabase Auth / JWT            |
-| Storage     | Supabase Storage               |
-| Config      | Environment variables (`.env`) |
+| Category      | Technology                                         |
+| ------------- | -------------------------------------------------- |
+| Runtime       | Node.js (ES modules)                               |
+| Framework     | Express.js                                         |
+| Database      | Supabase (PostgreSQL)                              |
+| Auth          | JWT access + refresh tokens, admin role check      |
+| File uploads  | Multer, with signed URLs for private files         |
+| Validation    | express-validator                                  |
+| Security      | Rate limiting on auth routes, CORS                 |
+| Notifications | Push notifications for the admin dashboard         |
+
+## Features
+
+- **Public content API** for the portfolio: about, skills, projects, blogs (by ID or slug), experience, testimonials, services, achievements and certificates
+- **Admin CRUD** for every content type, protected by JWT auth and an admin role
+- **Contact form** submissions, with an admin inbox (mark read, delete)
+- **Media library**: single and multiple uploads, metadata editing, bulk delete, storage stats
+- **Dashboard stats** endpoint for the admin overview
+- **Secure auth**: login, token refresh, change password, logout, with rate limiting
 
 ---
 
@@ -67,7 +79,7 @@ npm start                     # production
 The API runs at **http://localhost:5000**. Check it with:
 
 ```bash
-curl http://localhost:5000/api/health
+curl http://localhost:5000/api/content/projects
 ```
 
 ---
@@ -76,13 +88,19 @@ curl http://localhost:5000/api/health
 
 Copy `.env.example` to `.env` and fill in your own values. Never commit `.env`.
 
-| Variable                    | Description                                  | Example                   |
-| --------------------------- | -------------------------------------------- | ------------------------- |
-| `PORT`                      | Port the server listens on                   | `5000`                    |
-| `NODE_ENV`                  | Runtime environment                          | `development`             |
-| `CLIENT_URL`                | Dashboard origin allowed by CORS             | `http://localhost:5173`   |
-| `SUPABASE_URL`              | Your Supabase project URL                    | `https://xyz.supabase.co` |
-| `SUPABASE_SERVICE_ROLE_KEY` | Server-side Supabase key (keep secret)       | `eyJhbGciOi...`           |
+| Variable                    | Description                                              | Example                                       |
+| --------------------------- | -------------------------------------------------------- | --------------------------------------------- |
+| `PORT`                      | Port the server listens on                               | `5000`                                        |
+| `NODE_ENV`                  | Runtime environment                                      | `development`                                 |
+| `JWT_SECRET`                | Secret used to sign access and refresh tokens            | a long random string                          |
+| `SUPABASE_URL`              | Your Supabase project URL                                | `https://xyz.supabase.co`                     |
+| `SUPABASE_ANON_KEY`         | Supabase public (anon) key                               | `eyJhbGciOi...`                               |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role key (server only, keep secret)     | `eyJhbGciOi...`                               |
+| `CORS_ORIGIN`               | Allowed frontend origin(s), comma-separated              | `http://localhost:5173,http://localhost:5175` |
+| `ADMIN_EMAIL`               | Email for the initial admin account                      | `admin@example.com`                           |
+| `ADMIN_PASSWORD`            | Password for the initial admin account                   | a strong password                             |
+| `ADMIN_NAME`                | Display name for the admin account                       | `Admin`                                       |
+
 
 ---
 
@@ -115,10 +133,10 @@ supabase db push                              # apply migrations
 ```
 websmith-backend/
 ├── src/
-│   ├── routes/         # API route definitions
-│   ├── controllers/    # Request handlers
-│   ├── middleware/     # Auth, error handling, etc.
-│   └── config/         # Supabase client and app config
+│   ├── routes/         # auth, content, upload, achievements, certificates
+│   ├── controllers/    # Request handlers for each route group
+│   ├── middleware/     # JWT auth, admin check, rate limit, validation
+│   └── config/         # Supabase client, upload (Multer) config
 ├── supabase/
 │   └── migrations/     # Database schema migrations
 ├── .env.example
@@ -132,15 +150,64 @@ websmith-backend/
 
 Base URL: `http://localhost:5000/api`
 
-| Method | Endpoint              | Description                 | Auth   |
-| ------ | --------------------- | --------------------------- | ------ |
-| GET    | `/health`             | Health check                | —      |
-| POST   | `/auth/login`         | Admin login                 | —      |
-| GET    | `/projects`           | List portfolio projects     | —      |
-| POST   | `/projects`           | Create a project            | Admin  |
-| PUT    | `/projects/:id`       | Update a project            | Admin  |
-| DELETE | `/projects/:id`       | Delete a project            | Admin  |
-| POST   | `/uploads`            | Upload an image or file     | Admin  |
+🔓 = public  🔒 = admin (requires `Authorization: Bearer <token>`)
+
+### Auth — `/api/auth`
+
+| Method | Endpoint            | Description                      |        |
+| ------ | ------------------- | -------------------------------- | ------ |
+| POST   | `/login`            | Log in (rate limited)            | 🔓     |
+| POST   | `/refresh`          | Get a new access token           | 🔓     |
+| GET    | `/profile`          | Current user profile             | 🔒     |
+| POST   | `/change-password`  | Change password                  | 🔒     |
+| POST   | `/logout`           | Log out                          | 🔒     |
+
+### Content — `/api/content`
+
+Resources: `skills`, `projects`, `blogs`, `experience`, `testimonials`, `services`
+
+| Method | Endpoint             | Description                               |    |
+| ------ | -------------------- | ----------------------------------------- | -- |
+| GET    | `/about`             | About section                             | 🔓 |
+| PUT    | `/about`             | Update about section                      | 🔒 |
+| GET    | `/:resource`         | List items                                | 🔓 |
+| GET    | `/:resource/:id`     | Get one item (blogs also accept a slug)   | 🔓 |
+| POST   | `/:resource`         | Create an item                            | 🔒 |
+| PUT    | `/:resource/:id`     | Update an item                            | 🔒 |
+| DELETE | `/:resource/:id`     | Delete an item                            | 🔒 |
+| POST   | `/contact`           | Submit a contact message                  | 🔓 |
+| GET    | `/messages`          | List contact messages                     | 🔒 |
+| GET    | `/messages/:id`      | Get one message                           | 🔒 |
+| PUT    | `/messages/:id`      | Mark read / unread                        | 🔒 |
+| DELETE | `/messages/:id`      | Delete a message                          | 🔒 |
+| GET    | `/stats`             | Dashboard statistics                      | 🔒 |
+| POST   | `/push-token`        | Register a push-notification token        | 🔒 |
+| DELETE | `/push-token`        | Remove a push-notification token          | 🔒 |
+
+### Achievements & Certificates — `/api/achievements`, `/api/certificates`
+
+| Method | Endpoint  | Description          |    |
+| ------ | --------- | -------------------- | -- |
+| GET    | `/`       | List all             | 🔓 |
+| GET    | `/:id`    | Get one              | 🔓 |
+| POST   | `/`       | Create               | 🔒 |
+| PUT    | `/:id`    | Update               | 🔒 |
+| DELETE | `/:id`    | Delete               | 🔒 |
+
+### Uploads — `/api/upload`
+
+| Method | Endpoint          | Description                              |    |
+| ------ | ----------------- | ---------------------------------------- | -- |
+| GET    | `/signed/:id`     | Signed URL for a private file            | 🔓 |
+| POST   | `/single`         | Upload one file (field: `file`)          | 🔒 |
+| POST   | `/multiple`       | Upload up to 10 files (field: `files`)   | 🔒 |
+| POST   | `/profile`        | Upload profile image (field: `image`)    | 🔒 |
+| GET    | `/media`          | List media (paginated, sortable)         | 🔒 |
+| GET    | `/media/:id`      | Get one media item                       | 🔒 |
+| PUT    | `/media/:id`      | Update media metadata                    | 🔒 |
+| DELETE | `/media/:id`      | Delete one media item                    | 🔒 |
+| DELETE | `/media`          | Delete several (body: `{ ids: [] }`)     | 🔒 |
+| GET    | `/stats`          | Storage statistics                       | 🔒 |
 
 ---
 
@@ -148,7 +215,7 @@ Base URL: `http://localhost:5000/api`
 
 1. Start this backend on `http://localhost:5000`.
 2. In **websmith-frontend**, set `VITE_API_URL=http://localhost:5000/api` in `.env`.
-3. Make sure `CLIENT_URL` here matches the frontend origin (`http://localhost:5173`) so CORS allows requests.
+3. Make sure `CORS_ORIGIN` here includes the frontend origin (`http://localhost:5173`) so CORS allows requests.
 
 ---
 
@@ -159,7 +226,7 @@ Works on any Node.js host (Render, Railway, Fly.io, a VPS).
 - **Build command:** `npm install`
 - **Start command:** `npm start`
 - Add all environment variables in the host's dashboard.
-- Set `CLIENT_URL` to your deployed dashboard URL.
+- Set `CORS_ORIGIN` to your deployed dashboard and portfolio URLs.
 
 ---
 
@@ -168,7 +235,7 @@ Works on any Node.js host (Render, Railway, Fly.io, a VPS).
 | Problem                          | Fix                                                                 |
 | -------------------------------- | ------------------------------------------------------------------- |
 | Port already in use              | Change `PORT` in `.env`, or stop the process using it               |
-| CORS errors from the dashboard   | `CLIENT_URL` must exactly match the frontend origin (no trailing `/`) |
+| CORS errors from the dashboard   | `CORS_ORIGIN` must include the exact frontend origin (no trailing `/`) |
 | Env variables are `undefined`    | `.env` must be in the project root; restart the server after edits  |
 | `Cannot find module`             | Delete `node_modules` and `package-lock.json`, then `npm install`   |
 
